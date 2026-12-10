@@ -5,10 +5,12 @@ import { AD_PLATFORM_KEY } from "@/lib/adRules";
 import { planAdsOrder } from "@/lib/adsOrder";
 import { AD_BRIEF_CATEGORY, AD_PAIN_CATEGORY, briefReadiness } from "@/lib/adBrief";
 
-// Платформа реклами (ads.fineko.space) ↔ контент-платформа. Один вхід, п'ять дій:
+// Платформа реклами (ads.fineko.space) ↔ контент-платформа. Один вхід, дії:
+//   projects                      — перелік проєктів (без projectId): платформа реклами тримає ті самі
+//   create_project                — створити проєкт, якого є на платформі реклами, а тут нема
 //   ping                          — перевірка ключа, назва проєкту й кількість персон/креативів
 //   personas                      — персони (аудиторії) проєкту
-//   upsert_persona                — створити або оновити персону (аудиторія, створена на платформі реклами)
+//   upsert_persona                — створити або оновити персону (аватар, створений чи доповнений на платформі реклами)
 //   creatives                     — рекламні креативи проєкту (мережа meta_ads): текст, картинка/відео, статус
 //   order                         — замовити креативи. Рекламне замовлення (за текстом або kind:"creatives") іде у воронки реклами
 //                                   ads-creative-image/-photo/-video (необовʼязкові поля: count, aspects, angles, pains, photoUrls, note, landingUrl, date, render);
@@ -21,6 +23,13 @@ export const dynamic = "force-dynamic";
 const FLOWS_BASE = "https://flows.fineko.space/webhook/bot";
 const FLOWS_CM = `${FLOWS_BASE}/content-manager-web`;
 const clamp = (v: unknown, n: number) => (v === undefined || v === null ? null : String(v).trim().slice(0, n) || null);
+
+// Текстові поля аватара, спільні з платформою реклами. Порядок і назви — як у ads: lib/avatars.js.
+const PERSONA_TEXT = ["pains", "goals", "triggers", "objections", "language", "occupation", "bio", "habits", "emotions", "gender", "photoUrl"] as const;
+const personaOut = (p: any) => ({
+  id: p.id, name: p.name, age: p.age, updatedAt: p.updatedAt,
+  ...Object.fromEntries(PERSONA_TEXT.map((k) => [k, p[k] ?? null])),
+});
 
 function authorized(req: NextRequest): boolean {
   const key = process.env.ADS_SYNC_KEY || "";
@@ -40,6 +49,23 @@ export async function POST(req: NextRequest) {
   const action = String(b.action || "");
   const projectId = String(b.projectId || "");
   const fail = (code: string, message: string, status = 400) => NextResponse.json({ ok: false, error: { code, message } }, { status });
+  if (action === "projects") {
+    const rows = await prisma.project.findMany({ where: { isActive: true }, orderBy: { createdAt: "asc" }, select: { id: true, name: true } });
+    return NextResponse.json({ ok: true, data: { projects: rows } });
+  }
+
+  if (action === "create_project") {
+    const name = clamp(b.name, 200);
+    if (!name) return fail("VALIDATION_ERROR", "name обовʼязкове");
+    const dup = await prisma.project.findFirst({ where: { name: { equals: name, mode: "insensitive" } }, select: { id: true } });
+    if (dup) return NextResponse.json({ ok: true, data: { id: dup.id, created: false } });
+    // Доступ отримують ті самі власники, що й у проєкту, з яким платформа реклами вже звʼязана.
+    const owners = b.likeProjectId ? await prisma.projectUser.findMany({ where: { projectId: String(b.likeProjectId), role: "owner" }, select: { userId: true } }) : [];
+    if (!owners.length) return fail("NO_OWNER", "Нема з кого взяти власника нового проєкту", 409);
+    const p = await prisma.project.create({ data: { name, projectUsers: { create: owners.map((o) => ({ userId: o.userId, role: "owner" as const })) } } });
+    return NextResponse.json({ ok: true, data: { id: p.id, created: true } });
+  }
+
   if (!projectId) return fail("VALIDATION_ERROR", "projectId обовʼязковий");
   const project = await prisma.project.findUnique({ where: { id: projectId }, select: { id: true, name: true, isActive: true } });
   if (!project) return fail("NOT_FOUND", "Проєкт не знайдено", 404);
@@ -54,26 +80,46 @@ export async function POST(req: NextRequest) {
 
   if (action === "personas") {
     const rows = await prisma.persona.findMany({ where: { projectId }, orderBy: { createdAt: "asc" } });
-    return NextResponse.json({ ok: true, data: { personas: rows.map((p) => ({ id: p.id, name: p.name, age: p.age, gender: p.gender, pains: p.pains, goals: p.goals, triggers: p.triggers, objections: p.objections, language: p.language })) } });
+    return NextResponse.json({ ok: true, data: { personas: rows.map(personaOut) } });
   }
 
   if (action === "upsert_persona") {
     const name = clamp(b.name, 200);
     if (!name) return fail("VALIDATION_ERROR", "name обовʼязкове");
-    const data = { name, pains: clamp(b.pains, 4000), goals: clamp(b.goals, 4000), triggers: clamp(b.triggers, 4000), objections: clamp(b.objections, 4000), language: clamp(b.language, 4000) };
+    const age = Number.isInteger(b.age) && b.age > 0 && b.age < 120 ? (b.age as number) : null;
+    const data: Record<string, any> = { name, age, ...Object.fromEntries(PERSONA_TEXT.map((k) => [k, clamp(b[k], 4000)])) };
     if (b.personaId) {
       const cur = await prisma.persona.findFirst({ where: { id: String(b.personaId), projectId } });
       if (!cur) return fail("NOT_FOUND", "Персону не знайдено", 404);
       // Не затираємо наявні поля порожнім: оновлюємо лише те, що прийшло.
-      const patch: Record<string, string> = {};
-      for (const [k, v] of Object.entries(data)) if (v) patch[k] = v as string;
+      const patch: Record<string, any> = {};
+      for (const [k, v] of Object.entries(data)) if (v) patch[k] = v;
       const p = await prisma.persona.update({ where: { id: cur.id }, data: patch });
-      return NextResponse.json({ ok: true, data: { id: p.id, created: false } });
+      return NextResponse.json({ ok: true, data: { id: p.id, created: false, persona: personaOut(p) } });
     }
     const dup = await prisma.persona.findFirst({ where: { projectId, name: { equals: name, mode: "insensitive" } } });
     if (dup) return NextResponse.json({ ok: true, data: { id: dup.id, created: false } });
-    const p = await prisma.persona.create({ data: { projectId, ...data } });
-    return NextResponse.json({ ok: true, data: { id: p.id, created: true } });
+    const p = await prisma.persona.create({ data: { projectId, name, ...data } });
+    return NextResponse.json({ ok: true, data: { id: p.id, created: true, persona: personaOut(p) } });
+  }
+
+  // Скільки звичайних постів виходить для кожного аватара (місяць назад і місяць уперед): холодним, теплим, гарячим.
+  // Платформа реклами показує це поруч з аватаром, щоб було видно, чим реклама підкріплена, а де порожньо.
+  if (action === "content_summary") {
+    const DAY = 86400000;
+    const rows = await prisma.postGroup.findMany({
+      where: { projectId, postDate: { gte: new Date(Date.now() - 30 * DAY), lte: new Date(Date.now() + 30 * DAY) }, socialNetwork: { platformKey: { not: AD_PLATFORM_KEY } } },
+      select: { personaId: true, audience: true },
+    });
+    const empty = () => ({ cold: 0, warm: 0, hot: 0, other: 0 });
+    const personas: Record<string, ReturnType<typeof empty>> = {};
+    const noPersona = empty();
+    for (const r of rows) {
+      const slot = r.personaId ? (personas[r.personaId] ||= empty()) : noPersona;
+      const a = String(r.audience || "");
+      slot[a.startsWith("cold") ? "cold" : a.startsWith("warm") ? "warm" : a.startsWith("hot") ? "hot" : "other"] += 1;
+    }
+    return NextResponse.json({ ok: true, data: { days: 60, personas, noPersona } });
   }
 
   if (action === "creatives") {
@@ -188,5 +234,5 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: true, data: { id: e.id, created: true } });
   }
 
-  return fail("VALIDATION_ERROR", "Невідома дія. Доступні: ping, personas, upsert_persona, creatives, order, learning");
+  return fail("VALIDATION_ERROR", "Невідома дія. Доступні: projects, create_project, ping, personas, upsert_persona, creatives, order, learning");
 }

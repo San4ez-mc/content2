@@ -7,9 +7,14 @@ interface Persona {
   id: string; name: string; age: number | null; gender: string | null; type: string | null;
   pains: string | null; goals: string | null; tone: string | null; forbiddenWords: string | null;
   triggers: string | null; objections: string | null; language: string | null;
+  occupation: string | null; bio: string | null; habits: string | null; emotions: string | null; photoUrl: string | null;
 }
 
 const FIELDS: { key: keyof Persona; label: string; area?: boolean; hint?: string }[] = [
+  { key: "occupation", label: "Чим займається", hint: "Власниця квіткової крамниці, 3 людини в команді" },
+  { key: "bio", label: "Хто це і як минає день", area: true },
+  { key: "habits", label: "Звички", area: true, hint: "Що робить щодня, де сидить, коли гортає стрічку" },
+  { key: "emotions", label: "Емоції", area: true, hint: "Що відчуває: страх, втома, роздратування, надія" },
   { key: "pains", label: "Болі", area: true, hint: "Що болить, чого боїться, що бісить" },
   { key: "goals", label: "Цілі / мрії", area: true },
   { key: "triggers", label: "Тригери купівлі", area: true, hint: "Що штовхає прийняти рішення" },
@@ -17,6 +22,7 @@ const FIELDS: { key: keyof Persona; label: string; area?: boolean; hint?: string
   { key: "tone", label: "Тон голосу", hint: "Як з нею говорити" },
   { key: "language", label: "Мова / лексика" },
   { key: "forbiddenWords", label: "Стоп-слова", hint: "Чого писати не можна" },
+  { key: "photoUrl", label: "Портрет (посилання на фото)", hint: "https://…" },
 ];
 
 export function PersonasView({ projectId }: { projectId: string }) {
@@ -40,7 +46,7 @@ export function PersonasView({ projectId }: { projectId: string }) {
       <div className="flex items-center justify-between px-4 py-2 border-b border-border bg-canvas-subtle shrink-0">
         <div>
           <p className="text-sm font-semibold text-fg">Персони (ЦА)</p>
-          <p className="text-xs text-fg-muted">Портрети аудиторії: болі, тригери, тон. Використовуються при генерації контенту.</p>
+          <p className="text-xs text-fg-muted">Портрети аудиторії: хто це, звички, емоції, болі. Ті самі аватари, що на платформі реклами (там кнопка «Синхронізувати»).</p>
         </div>
         <button onClick={() => setCreating(true)} className="btn-primary text-xs px-3 py-1">+ Персона</button>
       </div>
@@ -55,7 +61,13 @@ export function PersonasView({ projectId }: { projectId: string }) {
             {personas.map((p) => (
               <div key={p.id} className="border border-border rounded-xl bg-canvas-subtle p-4">
                 <div className="flex items-center justify-between">
-                  <h3 className="text-sm font-medium text-fg">{p.name}</h3>
+                  <div className="flex items-center gap-2 min-w-0">
+                    {p.photoUrl && <img src={p.photoUrl} alt="" className="w-10 h-10 rounded-full object-cover shrink-0" />}
+                    <div className="min-w-0">
+                      <h3 className="text-sm font-medium text-fg">{p.name}</h3>
+                      {p.occupation && <p className="text-[11px] text-fg-muted truncate">{p.occupation}</p>}
+                    </div>
+                  </div>
                   <div className="flex gap-1">
                     <button onClick={() => setEditing(p)} className="text-fg-subtle hover:text-fg text-xs px-1">✏️</button>
                     <button onClick={() => del(p.id, p.name)} className="text-fg-subtle hover:text-danger text-xs px-1">🗑</button>

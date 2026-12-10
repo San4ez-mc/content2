@@ -133,6 +133,13 @@ model Persona {
   triggers       String?     @db.Text // що штовхає до покупки
   objections     String?     @db.Text // заперечення/сумніви
   language       String?     @db.Text // як говорить (лексика, приклади фраз)
+  // «Жива» картка аватара (10.12.2026): заповнюється тут або приходить із платформи реклами кнопкою синхронізації.
+  occupation     String?     @db.Text // чим займається
+  bio            String?     @db.Text // хто це, його історія і звичайний день
+  habits         String?     @db.Text // звички
+  emotions       String?     @db.Text // що відчуває: страхи, роздратування, надії
+  photoUrl       String?     @map("photo_url") @db.Text // портрет (https-посилання)
+  updatedAt      DateTime    @default(now()) @updatedAt @map("updated_at")
   project        Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
   postGroups     PostGroup[]
   createdAt      DateTime    @default(now()) @map("created_at")
